@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Language, translations } from '@/lib/i18n';
 import { Table, Guest, TableHierarchy } from '@/lib/types';
 import { VenueFloorplanBuilder } from './VenueFloorplanBuilder';
+import { exportSeatingChartPdf } from '@/lib/seatingPdfExporter';
 import {
   Users,
   CheckCircle2,
@@ -29,7 +30,8 @@ import {
   Heart,
   ShieldAlert,
   Info,
-  Pencil
+  Pencil,
+  FileDown
 } from 'lucide-react';
 
 interface Props {
@@ -61,6 +63,11 @@ export const TableSeatingHub: React.FC<Props> = ({
   const [editingCardTable, setEditingCardTable] = useState<Table | null>(null);
   const [editCardNumber, setEditCardNumber] = useState('');
   const [editCardName, setEditCardName] = useState('');
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [pdfIncludeFloorplan, setPdfIncludeFloorplan] = useState(true);
+  const [pdfIncludeRosters, setPdfIncludeRosters] = useState(true);
+  const [pdfIncludeDirectory, setPdfIncludeDirectory] = useState(true);
+  const [pdfIncludeChaoBan, setPdfIncludeChaoBan] = useState(true);
   const [loadingAction, setLoadingAction] = useState(false);
 
   // Status Metrics
@@ -501,12 +508,12 @@ export const TableSeatingHub: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => setIsExportModalOpen(true)}
               className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-gold-300 text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
-              title="Print Seating Chart for greeters & ushers"
+              title="Export printable seating chart & venue floorplan as PDF"
             >
-              <Printer className="w-4 h-4" />
-              <span>{t.print_seating_chart}</span>
+              <FileDown className="w-4 h-4" />
+              <span>{lang === 'en' ? 'Export Seating PDF' : 'Xuất PDF Sơ Đồ Bàn'}</span>
             </button>
           </div>
         </div>
@@ -1110,6 +1117,114 @@ export const TableSeatingHub: React.FC<Props> = ({
           </div>
         </div>
       </div>
+      )}
+
+      {/* 5b. Modal: Export Printable Seating Chart PDF */}
+      {isExportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-gold-400 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-crimson-800 text-gold-300 flex items-center justify-center">
+                  <FileDown className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-stone-900 font-serif">
+                    {lang === 'en' ? 'Export Printable Seating Chart (PDF)' : 'Xuất Sơ Đồ Bàn Tiệc (PDF)'}
+                  </h3>
+                  <p className="text-[11px] text-stone-500">
+                    {lang === 'en' ? 'Select which sheets to include in your PDF packet' : 'Chọn các trang cần xuất trong tập tin PDF'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(false)}
+                className="text-stone-400 hover:text-stone-700 p-1 text-base cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {[
+                {
+                  id: 'floorplan',
+                  checked: pdfIncludeFloorplan,
+                  onChange: setPdfIncludeFloorplan,
+                  title: lang === 'en' ? '1. Grand Harbor 14-Table Venue Floorplan' : '1. Sơ Đồ Bàn Grand Harbor (14 Bàn)',
+                  desc: lang === 'en' ? 'True 3-3-4-4 staggered layout with Bàn #s, Sweetheart, Dance Floor & Bar' : 'Bố cục thực tế với số bàn, sân khấu, sàn nhảy & quầy bar'
+                },
+                {
+                  id: 'rosters',
+                  checked: pdfIncludeRosters,
+                  onChange: setPdfIncludeRosters,
+                  title: lang === 'en' ? '2. Table-by-Table Guest Rosters & Allergies' : '2. Danh Sách Khách Từng Bàn & Dị Ứng',
+                  desc: lang === 'en' ? 'All 14 tables with numbered confirmed guests & kitchen dietary flags' : 'Tất cả 14 bàn kèm tên khách xác nhận & lưu ý món ăn'
+                },
+                {
+                  id: 'directory',
+                  checked: pdfIncludeDirectory,
+                  onChange: setPdfIncludeDirectory,
+                  title: lang === 'en' ? '3. A–Z Greeter Check-In Directory' : '3. Danh Bạ Lễ Tân (A–Z)',
+                  desc: lang === 'en' ? 'Alphabetical lookup (Guest Name → Bàn #) for Welcome Desk greeters' : 'Tra cứu nhanh theo thứ tự chữ cái cho bàn đón khách'
+                },
+                {
+                  id: 'chaoban',
+                  checked: pdfIncludeChaoBan,
+                  onChange: setPdfIncludeChaoBan,
+                  title: lang === 'en' ? '4. Chào Bàn Toasting Sequence & Checklist' : '4. Lộ Trình Chào Bàn & Checklist',
+                  desc: lang === 'en' ? 'Ordered walking route, Hennessy XO bottles & photo checkboxes' : 'Thứ tự đi chúc rượu từng bàn và đánh dấu chụp ảnh'
+                }
+              ].map((item) => (
+                <label
+                  key={item.id}
+                  className={`flex items-start gap-3 p-3 rounded-2xl border-2 cursor-pointer transition-all ${
+                    item.checked ? 'border-crimson-700 bg-crimson-50/40' : 'border-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    onChange={(e) => item.onChange(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-crimson-800 cursor-pointer"
+                  />
+                  <div>
+                    <div className="text-xs font-bold text-stone-900">{item.title}</div>
+                    <div className="text-[11px] text-stone-500 mt-0.5">{item.desc}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-stone-200">
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(false)}
+                className="px-4 py-2 text-xs text-stone-600 hover:bg-stone-100 rounded-xl cursor-pointer"
+              >
+                {lang === 'en' ? 'Cancel' : 'Huỷ'}
+              </button>
+              <button
+                type="button"
+                disabled={!pdfIncludeFloorplan && !pdfIncludeRosters && !pdfIncludeDirectory && !pdfIncludeChaoBan}
+                onClick={() => {
+                  exportSeatingChartPdf(tables, {
+                    includeFloorplan: pdfIncludeFloorplan,
+                    includeTableRosters: pdfIncludeRosters,
+                    includeGreeterDirectory: pdfIncludeDirectory,
+                    includeChaoBanRoute: pdfIncludeChaoBan
+                  });
+                  setIsExportModalOpen(false);
+                }}
+                className="px-5 py-2 bg-crimson-800 hover:bg-crimson-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-40"
+              >
+                <Printer className="w-3.5 h-3.5 text-gold-300" />
+                <span>{lang === 'en' ? 'Generate Printable PDF' : 'Tạo File PDF'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 6. Modal: Rename Table # & Name */}

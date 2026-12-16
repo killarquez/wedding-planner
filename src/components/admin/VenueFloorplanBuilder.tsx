@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Language } from '@/lib/i18n';
 import { Table } from '@/lib/types';
+import { exportSeatingChartPdf } from '@/lib/seatingPdfExporter';
 import {
   GripVertical,
   RotateCcw,
@@ -15,7 +16,8 @@ import {
   MapPin,
   Eye,
   Pencil,
-  Check
+  Check,
+  FileDown
 } from 'lucide-react';
 
 interface Props {
@@ -348,6 +350,23 @@ export const VenueFloorplanBuilder: React.FC<Props> = ({ lang, tables, onRefresh
               {lang === 'en' ? 'Save failed — retry' : 'Lỗi lưu'}
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={() =>
+              exportSeatingChartPdf(tables, {
+                includeFloorplan: true,
+                includeTableRosters: true,
+                includeGreeterDirectory: true,
+                includeChaoBanRoute: true
+              })
+            }
+            className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-gold-300 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all cursor-pointer"
+            title={lang === 'en' ? 'Export full printable seating packet as PDF' : 'Xuất toàn bộ sơ đồ bàn dạng PDF'}
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>{lang === 'en' ? 'Export PDF Packet' : 'Xuất PDF'}</span>
+          </button>
 
           <button
             type="button"
