@@ -23,6 +23,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, ...result, math });
     }
 
+    // Action: Unseat all guests (clear all tables to start fresh)
+    if (action === 'unseat_all') {
+      await WeddingDB.unseatAllGuests();
+      const tables = await WeddingDB.getTablesWithGuests();
+      const math = await WeddingDB.getBanquetTableMath();
+      return NextResponse.json({ success: true, tables, math });
+    }
+
     // Action: Assign single guest
     if (action === 'assign_guest') {
       if (!guest_id) {

@@ -373,6 +373,8 @@ export class WeddingDB {
             first_name: update.first_name || s.guests[gIdx].first_name,
             last_name: update.last_name !== undefined ? update.last_name : s.guests[gIdx].last_name,
             rsvp_status: update.rsvp_status,
+            table_id: update.rsvp_status === 'attending' ? s.guests[gIdx].table_id : null,
+            table_seat_number: update.rsvp_status === 'attending' ? s.guests[gIdx].table_seat_number : null,
             dietary_restrictions: update.dietary_restrictions || [],
             dietary_notes: update.dietary_notes || undefined,
             updated_at: new Date().toISOString()
@@ -828,7 +830,7 @@ export class WeddingDB {
 
     const state = this.getState();
     return state.tables.map(table => {
-      const seated = state.guests.filter(g => g.table_id === table.id);
+      const seated = state.guests.filter(g => g.table_id === table.id && g.rsvp_status === 'attending');
       return {
         ...table,
         assigned_count: seated.length,
@@ -852,40 +854,66 @@ export class WeddingDB {
     const attending = guests.filter(g => g.rsvp_status === 'attending');
     const confirmedHeadcount = attending.reduce((acc, g) => acc + (g.headcount || 1), 0);
     const totalCapacity = state.tables.reduce((acc, t) => acc + t.capacity, 0);
-    const seatedCount = guests.filter(g => g.table_id && g.rsvp_status === 'attending').length;
+    const seatedCount = attending.filter(g => Boolean(g.table_id)).length;
+    const unassignedCount = attending.length - seatedCount;
     const emptySeats = Math.max(0, totalCapacity - seatedCount);
     const fillRate = totalCapacity > 0 ? Math.round((seatedCount / totalCapacity) * 100) : 0;
 
     return {
       confirmed_headcount: confirmedHeadcount,
       required_10_top_tables: Math.ceil(confirmedHeadcount / 10),
+      empty_seats: emptySeats,
       empty_seats_in_active_tables: emptySeats,
       fill_rate_percent: fillRate,
       active_tables_count: state.tables.length,
+      total_tables: state.tables.length,
+      total_tables_configured: state.tables.length,
+      total_capacity: totalCapacity,
+      total_capacity_configured: totalCapacity,
       assigned_guests_count: seatedCount,
-      unassigned_attending_guests_count: attending.length - seatedCount
+      assigned_count: seatedCount,
+      unassigned_guests_count: unassignedCount,
+      unassigned_count: unassignedCount,
+      unassigned_attending_guests_count: unassignedCount
     };
   }
 
   public static async assignGuestToTable(guestId: string, tableId: string | null): Promise<boolean> {
     if (this.isSupabaseConfigured()) {
-      try {
-        await SupabaseService.assignGuestToTable(guestId, tableId);
-      } catch (e) {
-        console.warn('Supabase assignGuestToTable error:', e);
-      }
+      await SupabaseService.assignGuestToTable(guestId, tableId);
     }
 
     let success = false;
     this.updateState(s => {
       const guest = s.guests.find(g => g.id === guestId);
       if (guest) {
+        if (tableId && guest.rsvp_status !== 'attending') {
+          throw new Error('Only guests who RSVP\'d as attending can be assigned to a table.');
+        }
         guest.table_id = tableId;
         guest.updated_at = new Date().toISOString();
         success = true;
       }
     });
-    return success;
+    return success || this.isSupabaseConfigured();
+  }
+
+  public static async unseatAllGuests(): Promise<boolean> {
+    if (this.isSupabaseConfigured()) {
+      await SupabaseService.unseatAllGuests();
+    }
+
+    this.updateState(s => {
+      const now = new Date().toISOString();
+      s.guests.forEach(g => {
+        if (g.table_id) {
+          g.table_id = null;
+          g.table_seat_number = null;
+          g.updated_at = now;
+        }
+      });
+    });
+    return true;
   }
 
   public static async autoAssignGuestsByHierarchy(): Promise<{ assignedCount: number; tables: Table[] }> {
@@ -893,13 +921,63 @@ export class WeddingDB {
     const tables = await this.getTablesWithGuests();
     let assignedCount = 0;
 
-    const unassigned = guests.filter(g => g.rsvp_status === 'attending' && !g.table_id);
+    const attending = guests.filter(g => g.rsvp_status === 'attending');
+    const unassigned = attending.filter(g => !g.table_id);
+
+    // Group unassigned attending guests by party_id so families & couples stay together
+    const byParty = new Map<string, Guest[]>();
     for (const guest of unassigned) {
-      const targetTable = tables.find(t => (t.assigned_count || 0) < t.capacity);
+      const key = guest.party_id || guest.id;
+      const list = byParty.get(key) || [];
+      list.push(guest);
+      byParty.set(key, list);
+    }
+
+    // Sort larger parties first for better 10-top bin packing
+    const partyGroups = Array.from(byParty.values()).sort((a, b) => b.length - a.length);
+
+    for (const group of partyGroups) {
+      const needed = group.length;
+      const partyId = group[0].party_id;
+      const groupTag = group[0].relationship_tag || 'general';
+
+      // 1. Prefer the table where another attending member of this party is already seated
+      const seatedPartyMate = partyId
+        ? attending.find(g => g.party_id === partyId && g.table_id)
+        : undefined;
+
+      let targetTable = seatedPartyMate
+        ? tables.find(t => t.id === seatedPartyMate.table_id && (t.assigned_count || 0) + needed <= t.capacity)
+        : undefined;
+
+      // 2. Otherwise prefer a table with matching hierarchy tag that fits the whole party
+      if (!targetTable) {
+        targetTable = tables.find(
+          t => t.hierarchy_tag === groupTag && (t.assigned_count || 0) + needed <= t.capacity
+        );
+      }
+
+      // 3. Otherwise any table that fits the whole party
+      if (!targetTable) {
+        targetTable = tables.find(t => (t.assigned_count || 0) + needed <= t.capacity);
+      }
+
       if (targetTable) {
-        await this.assignGuestToTable(guest.id, targetTable.id);
-        targetTable.assigned_count = (targetTable.assigned_count || 0) + 1;
-        assignedCount++;
+        for (const guest of group) {
+          await this.assignGuestToTable(guest.id, targetTable.id);
+          targetTable.assigned_count = (targetTable.assigned_count || 0) + 1;
+          assignedCount++;
+        }
+      } else {
+        // Fallback if no single table can fit the whole group: seat individually where space exists
+        for (const guest of group) {
+          const fallbackTable = tables.find(t => (t.assigned_count || 0) < t.capacity);
+          if (fallbackTable) {
+            await this.assignGuestToTable(guest.id, fallbackTable.id);
+            fallbackTable.assigned_count = (fallbackTable.assigned_count || 0) + 1;
+            assignedCount++;
+          }
+        }
       }
     }
 
@@ -1329,16 +1407,19 @@ export class WeddingDB {
     const declined = guests.filter(g => g.rsvp_status === 'declined').length;
     const pending = guests.filter(g => g.rsvp_status === 'pending').length;
 
-    const weddingDate = new Date('2026-12-20');
-    const today = new Date('2026-08-30');
-    const daysUntil = Math.ceil((weddingDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+    const settings = await this.getSettings();
+    const weddingDateStr = settings.wedding_date || '2026-12-20';
+    const weddingDate = new Date(`${weddingDateStr}T18:00:00-08:00`);
+    const today = new Date();
+    const todayIso = today.toISOString().split('T')[0];
+    const daysUntil = Math.max(0, Math.ceil((weddingDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));
 
-    const overdueMs = milestones.filter(m => m.status !== 'completed' && new Date(m.target_date) < today);
-    const upcomingMs = milestones.filter(m => m.status !== 'completed' && new Date(m.target_date) >= today);
+    const overdueMs = milestones.filter(m => m.status !== 'completed' && m.target_date < todayIso);
+    const upcomingMs = milestones.filter(m => m.status !== 'completed' && m.target_date >= todayIso);
     const pendingGuests = guests.filter(g => g.rsvp_status === 'pending');
 
     return {
-      date: '2026-08-30',
+      date: todayIso,
       days_until_wedding: daysUntil,
       rsvp_summary: {
         total_invited: totalInvited,
@@ -1584,7 +1665,8 @@ export class WeddingDB {
       estimated_cost: expenseData.actual_invoiced,
       actual_invoiced: expenseData.actual_invoiced,
       deposit_paid: expenseData.deposit_paid,
-      payment_due_date: expenseData.payment_due_date || '2026-11-15',
+      remaining_balance: Math.max(0, Number(expenseData.actual_invoiced || 0) - Number(expenseData.deposit_paid || 0)),
+      payment_due_date: expenseData.payment_due_date || '2026-12-20',
       payment_status: expenseData.deposit_paid >= expenseData.actual_invoiced ? 'paid' : (expenseData.deposit_paid > 0 ? 'partially_paid' : 'pending'),
       notes: expenseData.notes || `Converted from Inspiration Link Vault: ${link.url}`
     });

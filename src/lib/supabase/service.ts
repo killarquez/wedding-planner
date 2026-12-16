@@ -198,6 +198,10 @@ export class SupabaseService {
           dietary_notes: update.dietary_notes || null,
           updated_at: now
         };
+        if (update.rsvp_status !== 'attending') {
+          updateData.table_id = null;
+          updateData.table_seat_number = null;
+        }
         if (update.first_name) updateData.first_name = update.first_name;
         if (update.last_name !== undefined) updateData.last_name = update.last_name;
 
@@ -264,6 +268,10 @@ export class SupabaseService {
       if (key in updates && (updates as any)[key] !== undefined) {
         filteredUpdate[key] = (updates as any)[key];
       }
+    }
+    if (filteredUpdate.rsvp_status && filteredUpdate.rsvp_status !== 'attending') {
+      filteredUpdate.table_id = null;
+      filteredUpdate.table_seat_number = null;
     }
 
     const { data, error } = await supabase
@@ -712,11 +720,16 @@ export class SupabaseService {
       confirmed_headcount: number;
       required_10_top_tables: number;
       empty_seats: number;
+      empty_seats_in_active_tables: number;
       fill_rate_percent: number;
       total_tables: number;
+      total_tables_configured: number;
       total_capacity: number;
+      total_capacity_configured: number;
       assigned_guests_count: number;
+      assigned_count: number;
       unassigned_guests_count: number;
+      unassigned_count: number;
     };
   }> {
     const supabase = this.getClient();
@@ -735,7 +748,7 @@ export class SupabaseService {
     const confirmedHeadcount = attendingGuests.reduce((acc, g) => acc + (g.headcount || 1), 0);
 
     const tablesWithGuests = tables.map(table => {
-      const seated = guests.filter(g => g.table_id === table.id);
+      const seated = attendingGuests.filter(g => g.table_id === table.id);
       return {
         ...table,
         assigned_count: seated.length,
@@ -744,8 +757,8 @@ export class SupabaseService {
     });
 
     const totalCapacity = tables.reduce((acc, t) => acc + (t.capacity || 10), 0);
-    const assignedCount = guests.filter(g => g.table_id && g.rsvp_status === 'attending').length;
-    const unassignedCount = guests.filter(g => !g.table_id && g.rsvp_status === 'attending').length;
+    const assignedCount = attendingGuests.filter(g => Boolean(g.table_id)).length;
+    const unassignedCount = attendingGuests.filter(g => !g.table_id).length;
     const emptySeats = Math.max(0, totalCapacity - assignedCount);
     const fillRate = totalCapacity > 0 ? Math.round((assignedCount / totalCapacity) * 100) : 0;
 
@@ -755,11 +768,16 @@ export class SupabaseService {
         confirmed_headcount: confirmedHeadcount,
         required_10_top_tables: Math.ceil(confirmedHeadcount / 10),
         empty_seats: emptySeats,
+        empty_seats_in_active_tables: emptySeats,
         fill_rate_percent: fillRate,
         total_tables: tables.length,
+        total_tables_configured: tables.length,
         total_capacity: totalCapacity,
+        total_capacity_configured: totalCapacity,
         assigned_guests_count: assignedCount,
-        unassigned_guests_count: unassignedCount
+        assigned_count: assignedCount,
+        unassigned_guests_count: unassignedCount,
+        unassigned_count: unassignedCount
       }
     };
   }
@@ -770,6 +788,17 @@ export class SupabaseService {
     seatNumber?: number | null
   ): Promise<boolean> {
     const supabase = this.getClient();
+    if (tableId) {
+      const { data: guestRow, error: fetchError } = await supabase
+        .from('guests')
+        .select('rsvp_status')
+        .eq('id', guestId)
+        .single();
+      if (fetchError) throw new Error(fetchError.message);
+      if (guestRow?.rsvp_status !== 'attending') {
+        throw new Error('Only guests who RSVP\'d as attending can be assigned to a table.');
+      }
+    }
     const { error } = await supabase
       .from('guests')
       .update({
@@ -778,6 +807,21 @@ export class SupabaseService {
         updated_at: new Date().toISOString()
       })
       .eq('id', guestId);
+
+    if (error) throw new Error(error.message);
+    return true;
+  }
+
+  public static async unseatAllGuests(): Promise<boolean> {
+    const supabase = this.getClient();
+    const { error } = await supabase
+      .from('guests')
+      .update({
+        table_id: null,
+        table_seat_number: null,
+        updated_at: new Date().toISOString()
+      })
+      .not('table_id', 'is', null);
 
     if (error) throw new Error(error.message);
     return true;

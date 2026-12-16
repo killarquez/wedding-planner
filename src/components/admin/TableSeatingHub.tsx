@@ -127,14 +127,44 @@ export const TableSeatingHub: React.FC<Props> = ({
     }
   };
 
-  const handleAssignGuest = async (guestId: string, tableId: string | null) => {
+  const handleUnseatAll = async () => {
+    if (
+      !confirm(
+        lang === 'en'
+          ? 'Unseat all confirmed guests from every table so you can reassign them fresh? (RSVP statuses will not change.)'
+          : 'Bỏ xếp chỗ tất cả khách để sắp xếp lại từ đầu? (Trạng thái RSVP sẽ không thay đổi.)'
+      )
+    ) {
+      return;
+    }
     setLoadingAction(true);
     try {
       await fetch('/api/tables', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'unseat_all' })
+      });
+      setSelectedGuestForMove(null);
+      onRefresh();
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const handleAssignGuest = async (guestId: string, tableId: string | null) => {
+    setLoadingAction(true);
+    try {
+      const res = await fetch('/api/tables', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'assign_guest', guest_id: guestId, table_id: tableId })
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || 'Could not assign guest to table.');
+      }
       setSelectedGuestForMove(null);
       onRefresh();
     } catch (e) {
@@ -180,9 +210,9 @@ export const TableSeatingHub: React.FC<Props> = ({
     }
   };
 
-  // Dynamically map Chào Bàn stations based on configured tables and currently seated guests
+  // Dynamically map Chào Bàn stations based on configured tables and currently seated attending guests
   const chaoBanStations = tables.map((table, idx) => {
-    const seated = table.guests || [];
+    const seated = (table.guests || []).filter(g => g.rsvp_status === 'attending');
     const seatedSummary = seated.length > 0
       ? seated.map(g => `${g.first_name} ${g.last_name}`.trim()).slice(0, 3).join(', ') + (seated.length > 3 ? '...' : '')
       : (lang === 'en' ? 'Pending guest assignment' : 'Chưa xếp khách');
@@ -207,7 +237,7 @@ export const TableSeatingHub: React.FC<Props> = ({
 
   // Helper to render round table with 10 circumference seat pips
   const renderRoundTable = (table: Table) => {
-    const assignedGuests = table.guests || [];
+    const assignedGuests = (table.guests || []).filter(g => g.rsvp_status === 'attending');
     const badge = getHierarchyBadge(table.hierarchy_tag);
     const isFull = assignedGuests.length >= table.capacity;
     const isHovered = hoveredTableId === table.id;
@@ -298,9 +328,15 @@ export const TableSeatingHub: React.FC<Props> = ({
               <div
                 key={s.seatNumber}
                 style={{ left: `${s.x - 12}px`, top: `${s.y - 12}px` }}
+                onClick={(e) => {
+                  if (hasGuest && s.guest) {
+                    e.stopPropagation();
+                    setSelectedGuestForMove(s.guest);
+                  }
+                }}
                 title={
                   hasGuest
-                    ? `${s.seatNumber}. ${s.guest.first_name} ${s.guest.last_name}${isGuestAllergic ? ` (Dietary: ${s.guest.dietary_restrictions.join(', ')})` : ''}`
+                    ? `${s.seatNumber}. ${s.guest.first_name} ${s.guest.last_name} (Click to move/unseat)${isGuestAllergic ? ` (Dietary: ${s.guest.dietary_restrictions.join(', ')})` : ''}`
                     : `Seat ${s.seatNumber}: Open`
                 }
                 className={`absolute w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-bold transition-transform cursor-pointer hover:scale-125 ${
@@ -415,6 +451,16 @@ export const TableSeatingHub: React.FC<Props> = ({
             >
               <Sparkles className="w-4 h-4 text-gold-300" />
               <span>{t.assign_all_auto}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleUnseatAll}
+              disabled={loadingAction || confirmed === unassignedConfirmed.length}
+              className="px-3.5 py-2 rounded-xl bg-white border border-rose-300 hover:bg-rose-50 text-rose-800 text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition-all disabled:opacity-40 cursor-pointer"
+              title={lang === 'en' ? 'Clear all table assignments to reorganize from scratch' : 'Bỏ xếp tất cả bàn để sắp lại'}
+            >
+              <XCircle className="w-4 h-4" />
+              <span>{lang === 'en' ? 'Unseat All' : 'Bỏ Xếp Tất Cả'}</span>
             </button>
             <button
               type="button"
@@ -778,7 +824,7 @@ export const TableSeatingHub: React.FC<Props> = ({
                 {tables.map((table) => {
                   const badge = getHierarchyBadge(table.hierarchy_tag);
                   const IconComp = badge.icon;
-                  const assignedGuests = table.guests || [];
+                  const assignedGuests = (table.guests || []).filter(g => g.rsvp_status === 'attending');
                   const isFull = assignedGuests.length >= table.capacity;
                   const isOverflown = assignedGuests.length > table.capacity;
 
@@ -881,10 +927,20 @@ export const TableSeatingHub: React.FC<Props> = ({
                                       e.stopPropagation();
                                       setSelectedGuestForMove(guest);
                                     }}
-                                    className="opacity-0 group-hover:opacity-100 p-0.5 text-stone-400 hover:text-crimson-800 transition-opacity cursor-pointer"
+                                    className="opacity-60 group-hover:opacity-100 p-0.5 text-stone-500 hover:text-crimson-800 transition-opacity cursor-pointer"
                                     title="Move guest"
                                   >
                                     <MoveRight className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleAssignGuest(guest.id, null);
+                                    }}
+                                    className="opacity-60 group-hover:opacity-100 p-0.5 text-stone-400 hover:text-red-600 transition-opacity cursor-pointer"
+                                    title="Unseat guest (return to unassigned pool)"
+                                  >
+                                    <XCircle className="w-3 h-3" />
                                   </button>
                                 </div>
                               </div>
