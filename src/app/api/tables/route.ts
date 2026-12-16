@@ -65,6 +65,29 @@ export async function POST(req: NextRequest) {
   }
 }
 
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { id, name, table_number, hierarchy_tag, capacity } = body;
+    if (!id) {
+      return NextResponse.json({ error: 'Table ID is required' }, { status: 400 });
+    }
+
+    const updated = await WeddingDB.updateTable(id, {
+      name,
+      table_number: table_number !== undefined ? Number(table_number) : undefined,
+      hierarchy_tag,
+      capacity: capacity !== undefined ? Number(capacity) : undefined
+    });
+    const tables = await WeddingDB.getTablesWithGuests();
+    const math = await WeddingDB.getBanquetTableMath();
+
+    return NextResponse.json({ success: true, table: updated, tables, math });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
 export async function DELETE(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);

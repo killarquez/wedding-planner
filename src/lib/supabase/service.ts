@@ -862,6 +862,65 @@ export class SupabaseService {
     return true;
   }
 
+  public static async updateTable(
+    tableId: string,
+    updates: { name?: string; table_number?: number; hierarchy_tag?: TableHierarchy; capacity?: number }
+  ): Promise<Table> {
+    const supabase = this.getClient();
+    const payload: Record<string, any> = {};
+
+    if (updates.name !== undefined && updates.name.trim()) {
+      payload.name = updates.name.trim();
+    }
+    if (updates.hierarchy_tag !== undefined) {
+      payload.hierarchy_tag = updates.hierarchy_tag;
+    }
+    if (updates.capacity !== undefined && updates.capacity > 0) {
+      payload.capacity = updates.capacity;
+    }
+
+    // If changing table_number, handle potential unique constraint collision by swapping with any conflicting table
+    if (updates.table_number !== undefined && Number.isFinite(updates.table_number)) {
+      const desiredNum = Math.max(1, Math.floor(updates.table_number));
+      const { data: currentTable } = await supabase
+        .from('tables')
+        .select('id, table_number')
+        .eq('id', tableId)
+        .single();
+
+      const { data: conflicting } = await supabase
+        .from('tables')
+        .select('id, table_number')
+        .eq('table_number', desiredNum)
+        .neq('id', tableId);
+
+      if (conflicting && conflicting.length > 0 && currentTable) {
+        const other = conflicting[0];
+        // Temporary number to avoid unique collision
+        await supabase.from('tables').update({ table_number: 9999 }).eq('id', other.id);
+        await supabase.from('tables').update({ table_number: desiredNum }).eq('id', tableId);
+        await supabase.from('tables').update({ table_number: currentTable.table_number }).eq('id', other.id);
+      } else {
+        payload.table_number = desiredNum;
+      }
+    }
+
+    if (Object.keys(payload).length > 0) {
+      const { data, error } = await supabase
+        .from('tables')
+        .update(payload)
+        .eq('id', tableId)
+        .select()
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Table;
+    }
+
+    const { data, error } = await supabase.from('tables').select('*').eq('id', tableId).single();
+    if (error) throw new Error(error.message);
+    return data as Table;
+  }
+
   public static async addTable(
     name: string,
     hierarchy_tag: TableHierarchy = 'general',

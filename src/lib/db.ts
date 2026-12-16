@@ -937,6 +937,38 @@ export class WeddingDB {
     return true;
   }
 
+  public static async updateTable(
+    tableId: string,
+    updates: { name?: string; table_number?: number; hierarchy_tag?: TableHierarchy; capacity?: number }
+  ): Promise<Table | null> {
+    if (this.isSupabaseConfigured()) {
+      const updated = await SupabaseService.updateTable(tableId, updates);
+      this.updateState(s => {
+        const idx = s.tables.findIndex(t => t.id === tableId);
+        if (idx !== -1) s.tables[idx] = { ...s.tables[idx], ...updated };
+      });
+      return updated;
+    }
+
+    let result: Table | null = null;
+    this.updateState(s => {
+      const t = s.tables.find(tbl => tbl.id === tableId);
+      if (t) {
+        if (updates.name !== undefined && updates.name.trim()) t.name = updates.name.trim();
+        if (updates.table_number !== undefined && Number.isFinite(updates.table_number)) {
+          const desired = Math.max(1, Math.floor(updates.table_number));
+          const other = s.tables.find(tbl => tbl.id !== tableId && tbl.table_number === desired);
+          if (other) other.table_number = t.table_number;
+          t.table_number = desired;
+        }
+        if (updates.hierarchy_tag !== undefined) t.hierarchy_tag = updates.hierarchy_tag;
+        if (updates.capacity !== undefined && updates.capacity > 0) t.capacity = updates.capacity;
+        result = t;
+      }
+    });
+    return result;
+  }
+
   public static async autoAssignGuestsByHierarchy(): Promise<{ assignedCount: number; tables: Table[] }> {
     const guests = await this.getGuests();
     const tables = await this.getTablesWithGuests();

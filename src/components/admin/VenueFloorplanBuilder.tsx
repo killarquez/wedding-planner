@@ -13,7 +13,9 @@ import {
   X,
   ArrowLeftRight,
   MapPin,
-  Eye
+  Eye,
+  Pencil,
+  Check
 } from 'lucide-react';
 
 interface Props {
@@ -93,6 +95,9 @@ export const VenueFloorplanBuilder: React.FC<Props> = ({ lang, tables, onRefresh
   const [dragOverBank, setDragOverBank] = useState(false);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [inspectedTableId, setInspectedTableId] = useState<string | null>(null);
+  const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const [editTableNumber, setEditTableNumber] = useState<string>('');
+  const [editTableName, setEditTableName] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle');
 
@@ -239,6 +244,44 @@ export const VenueFloorplanBuilder: React.FC<Props> = ({ lang, tables, onRefresh
       return next;
     });
     if (selectedTableId === tableId) setSelectedTableId(null);
+  };
+
+  // Start inline editing a table's number & name
+  const startEditingTable = (table: Table) => {
+    setInspectedTableId(table.id);
+    setEditingTableId(table.id);
+    setEditTableNumber(String(table.table_number >= 100 ? '' : table.table_number));
+    setEditTableName(table.name);
+  };
+
+  // Save renamed table number & name to Supabase
+  const handleSaveTableRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTableId) return;
+    setSaving(true);
+    setSaveStatus('idle');
+    try {
+      const parsedNum = editTableNumber.trim() ? parseInt(editTableNumber.trim(), 10) : undefined;
+      const res = await fetch('/api/tables', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingTableId,
+          name: editTableName.trim() || undefined,
+          table_number: parsedNum && parsedNum > 0 ? parsedNum : undefined
+        })
+      });
+      if (!res.ok) throw new Error('Failed to rename table');
+      setEditingTableId(null);
+      setSaveStatus('saved');
+      onRefresh();
+      setTimeout(() => setSaveStatus('idle'), 2500);
+    } catch (err) {
+      console.error(err);
+      setSaveStatus('error');
+    } finally {
+      setSaving(false);
+    }
   };
 
   // Return ALL tables to the Bank so user can drag & place from scratch
@@ -577,7 +620,9 @@ export const VenueFloorplanBuilder: React.FC<Props> = ({ lang, tables, onRefresh
                           : 'bg-stone-700 text-white'
                       }`}
                     >
-                      {spot.label}
+                      {assignedTable
+                        ? `Bàn ${assignedTable.table_number}${spot.isVip ? ' ★' : ''}`
+                        : spot.label}
                     </span>
 
                     {assignedTable ? (
@@ -600,6 +645,19 @@ export const VenueFloorplanBuilder: React.FC<Props> = ({ lang, tables, onRefresh
                           title={lang === 'en' ? 'Pull back to Table Bank' : 'Đưa về Kho Bàn'}
                         >
                           <X className="w-3 h-3" />
+                        </button>
+
+                        {/* Quick rename Table # / Name button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startEditingTable(assignedTable);
+                          }}
+                          className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-white text-stone-700 hover:bg-gold-500 hover:text-white border border-stone-300 shadow-xs flex items-center justify-center transition-colors cursor-pointer"
+                          title={lang === 'en' ? 'Rename table # or name' : 'Đổi số bàn / tên bàn'}
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
                         </button>
                       </>
                     ) : (
@@ -762,24 +820,87 @@ export const VenueFloorplanBuilder: React.FC<Props> = ({ lang, tables, onRefresh
             </div>
 
             {inspectedTable ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-serif font-bold text-stone-900">
-                    {inspectedTable.name}
-                  </p>
-                  {(() => {
-                    const spotEntry = Object.entries(spotToTableId).find(([, id]) => id === inspectedTable.id);
-                    return spotEntry ? (
-                      <span className="px-2 py-0.5 rounded-full bg-crimson-100 text-crimson-900 text-[10px] font-bold">
-                        Bàn {spotEntry[0]}
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold">
-                        In Bank
-                      </span>
-                    );
-                  })()}
-                </div>
+              <div className="space-y-3">
+                {editingTableId === inspectedTable.id ? (
+                  <form
+                    onSubmit={handleSaveTableRename}
+                    className="p-3 rounded-2xl bg-amber-50/70 border border-amber-300 space-y-2.5"
+                  >
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-stone-600 mb-0.5">
+                          {lang === 'en' ? 'Table #' : 'Số Bàn'}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={editTableNumber}
+                          onChange={(e) => setEditTableNumber(e.target.value)}
+                          placeholder="1-14"
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold text-stone-900 focus:outline-none focus:ring-2 focus:ring-crimson-700"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="block text-[10px] font-bold text-stone-600 mb-0.5">
+                          {lang === 'en' ? 'Table Name' : 'Tên Bàn'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editTableName}
+                          onChange={(e) => setEditTableName(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-stone-900 focus:outline-none focus:ring-2 focus:ring-crimson-700"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEditingTableId(null)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-stone-600 hover:bg-stone-200/70 cursor-pointer"
+                      >
+                        {lang === 'en' ? 'Cancel' : 'Huỷ'}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="px-3 py-1 rounded-lg bg-crimson-800 hover:bg-crimson-900 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{lang === 'en' ? 'Save' : 'Lưu'}</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-serif font-bold text-stone-900 truncate">
+                      {inspectedTable.name}
+                    </p>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(() => {
+                        const spotEntry = Object.entries(spotToTableId).find(([, id]) => id === inspectedTable.id);
+                        return spotEntry ? (
+                          <span className="px-2 py-0.5 rounded-full bg-crimson-100 text-crimson-900 text-[10px] font-bold">
+                            Bàn {inspectedTable.table_number}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-bold">
+                            In Bank
+                          </span>
+                        );
+                      })()}
+                      <button
+                        type="button"
+                        onClick={() => startEditingTable(inspectedTable)}
+                        className="p-1 rounded-lg border border-stone-200 hover:border-gold-400 hover:bg-amber-50 text-stone-600 hover:text-crimson-800 transition-colors cursor-pointer"
+                        title={lang === 'en' ? 'Rename Table # or Name' : 'Đổi số bàn / tên bàn'}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-1.5">
                   {getAttendingGuests(inspectedTable).map((g, idx) => (

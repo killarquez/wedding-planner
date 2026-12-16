@@ -28,7 +28,8 @@ import {
   Music,
   Heart,
   ShieldAlert,
-  Info
+  Info,
+  Pencil
 } from 'lucide-react';
 
 interface Props {
@@ -57,6 +58,9 @@ export const TableSeatingHub: React.FC<Props> = ({
   const [isAddingTable, setIsAddingTable] = useState(false);
   const [newTableName, setNewTableName] = useState('');
   const [newTableTag, setNewTableTag] = useState<TableHierarchy>('general');
+  const [editingCardTable, setEditingCardTable] = useState<Table | null>(null);
+  const [editCardNumber, setEditCardNumber] = useState('');
+  const [editCardName, setEditCardName] = useState('');
   const [loadingAction, setLoadingAction] = useState(false);
 
   // Status Metrics
@@ -193,6 +197,30 @@ export const TableSeatingHub: React.FC<Props> = ({
       onRefresh();
     } catch (e) {
       console.error(e);
+    } finally {
+      setLoadingAction(false);
+    }
+  };
+
+  const handleRenameTableCard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCardTable) return;
+    setLoadingAction(true);
+    try {
+      const parsedNum = editCardNumber.trim() ? parseInt(editCardNumber.trim(), 10) : undefined;
+      await fetch('/api/tables', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingCardTable.id,
+          name: editCardName.trim() || undefined,
+          table_number: parsedNum && parsedNum > 0 ? parsedNum : undefined
+        })
+      });
+      setEditingCardTable(null);
+      onRefresh();
+    } catch (err) {
+      console.error(err);
     } finally {
       setLoadingAction(false);
     }
@@ -881,16 +909,30 @@ export const TableSeatingHub: React.FC<Props> = ({
                             </div>
                           </div>
 
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteTable(table.id);
-                            }}
-                            className="text-stone-300 hover:text-red-500 p-1 transition-colors cursor-pointer"
-                            title="Delete table"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingCardTable(table);
+                                setEditCardNumber(String(table.table_number));
+                                setEditCardName(table.name);
+                              }}
+                              className="text-stone-400 hover:text-crimson-800 p-1 transition-colors cursor-pointer"
+                              title={lang === 'en' ? 'Rename table # or name' : 'Đổi số bàn / tên bàn'}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteTable(table.id);
+                              }}
+                              className="text-stone-300 hover:text-red-500 p-1 transition-colors cursor-pointer"
+                              title="Delete table"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
                         {/* Progress Bar */}
@@ -1070,7 +1112,76 @@ export const TableSeatingHub: React.FC<Props> = ({
       </div>
       )}
 
-      {/* 6. Modal: Add New Table */}
+      {/* 6. Modal: Rename Table # & Name */}
+      {editingCardTable && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <form
+            onSubmit={handleRenameTableCard}
+            className="bg-white rounded-3xl max-w-md w-full p-6 border-2 border-gold-400 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3">
+              <h3 className="text-base font-bold text-stone-900 font-serif">
+                {lang === 'en' ? 'Rename Table Number & Name' : 'Đổi Số Bàn & Tên Bàn'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingCardTable(null)}
+                className="text-stone-400 hover:text-stone-700 p-1 text-base cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  {lang === 'en' ? 'Table #' : 'Số Bàn'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={99}
+                  required
+                  value={editCardNumber}
+                  onChange={(e) => setEditCardNumber(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-crimson-700"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  {lang === 'en' ? 'Table Name' : 'Tên Bàn'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editCardName}
+                  onChange={(e) => setEditCardName(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-xs focus:outline-none focus:ring-2 focus:ring-crimson-700"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-stone-200">
+              <button
+                type="button"
+                onClick={() => setEditingCardTable(null)}
+                className="px-4 py-2 text-xs text-stone-600 hover:bg-stone-100 rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={loadingAction || !editCardName.trim()}
+                className="px-5 py-2 bg-crimson-800 text-white rounded-xl text-xs font-bold hover:bg-crimson-900 shadow-xs cursor-pointer"
+              >
+                {lang === 'en' ? 'Save Changes' : 'Lưu Thay Đổi'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 7. Modal: Add New Table */}
       {isAddingTable && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/60 backdrop-blur-xs p-4 animate-fade-in">
           <form
