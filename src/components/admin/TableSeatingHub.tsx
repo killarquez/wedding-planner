@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Language, translations } from '@/lib/i18n';
 import { Table, Guest, TableHierarchy } from '@/lib/types';
+import { VenueFloorplanBuilder } from './VenueFloorplanBuilder';
 import {
   Users,
   CheckCircle2,
@@ -47,8 +48,8 @@ export const TableSeatingHub: React.FC<Props> = ({
 }) => {
   const t = translations[lang];
 
-  // View state: 'floorplan' | 'route' | 'cards'
-  const [viewMode, setViewMode] = useState<'floorplan' | 'route' | 'cards'>('floorplan');
+  // View state: 'venue' | 'floorplan' | 'route' | 'cards'
+  const [viewMode, setViewMode] = useState<'venue' | 'floorplan' | 'route' | 'cards'>('venue');
   const [searchTerm, setSearchTerm] = useState('');
   const [hierarchyFilter, setHierarchyFilter] = useState<string>('all');
   const [selectedGuestForMove, setSelectedGuestForMove] = useState<Guest | null>(null);
@@ -536,15 +537,28 @@ export const TableSeatingHub: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 3. View Switcher Bar (Floorplan | Chào Bàn Route | Cards) */}
+      {/* 3. View Switcher Bar (Grand Harbor Venue Planner | Floorplan Grid | Chào Bàn Route | Cards) */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-2 rounded-2xl border border-stone-200 shadow-2xs">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setViewMode('venue')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              viewMode === 'venue'
+                ? 'bg-crimson-800 text-white shadow-xs'
+                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
+            }`}
+          >
+            <MapPin className="w-4 h-4 text-gold-300" />
+            <span>{lang === 'en' ? 'Grand Harbor Layout (Drag & Drop)' : 'Sơ Đồ Grand Harbor (Kéo Thả)'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setViewMode('floorplan')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'floorplan'
-                ? 'bg-crimson-800 text-white shadow-xs'
+                ? 'bg-stone-900 text-gold-300 shadow-xs'
                 : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100'
             }`}
           >
@@ -617,7 +631,10 @@ export const TableSeatingHub: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 5. Main Seating Area: Mode Render + Unassigned Pool Sidebar */}
+      {/* 5. Main Seating Area: Grand Harbor Venue Planner OR Standard Grid + Unassigned Pool */}
+      {viewMode === 'venue' ? (
+        <VenueFloorplanBuilder lang={lang} tables={tables} onRefresh={onRefresh} />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Cols: Floorplan / Chào Bàn Route / Table Cards */}
         <div className="lg:col-span-2 space-y-6">
@@ -1051,6 +1068,7 @@ export const TableSeatingHub: React.FC<Props> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* 6. Modal: Add New Table */}
       {isAddingTable && (

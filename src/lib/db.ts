@@ -916,6 +916,27 @@ export class WeddingDB {
     return true;
   }
 
+  public static async updateTablePlacements(
+    placements: Array<{ table_id: string; spot_number: number | null }>
+  ): Promise<boolean> {
+    if (this.isSupabaseConfigured()) {
+      await SupabaseService.updateTablePlacements(placements);
+    }
+
+    this.updateState(s => {
+      let unplacedCounter = 101;
+      for (const p of placements) {
+        const t = s.tables.find(tbl => tbl.id === p.table_id);
+        if (t) {
+          const isPlaced = typeof p.spot_number === 'number' && p.spot_number >= 1 && p.spot_number <= 14;
+          t.table_number = isPlaced ? p.spot_number! : unplacedCounter++;
+          t.stage_position = isPlaced ? `spot-${p.spot_number}` : 'unplaced';
+        }
+      }
+    });
+    return true;
+  }
+
   public static async autoAssignGuestsByHierarchy(): Promise<{ assignedCount: number; tables: Table[] }> {
     const guests = await this.getGuests();
     const tables = await this.getTablesWithGuests();

@@ -65,7 +65,7 @@ export interface Table {
   name: string; // e.g., "Table 1: Trưởng Bối & VIP Family"
   capacity: number; // standard 10
   hierarchy_tag: TableHierarchy;
-  stage_position: 'stage_front_left' | 'stage_front_right' | 'center' | 'near_bar' | 'back';
+  stage_position: 'stage_front_left' | 'stage_front_right' | 'center' | 'near_bar' | 'back' | string;
   assigned_count?: number;
   guests?: Guest[];
 }

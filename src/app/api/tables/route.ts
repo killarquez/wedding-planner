@@ -23,6 +23,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, ...result, math });
     }
 
+    // Action: Update 14-table venue layout placements (drag-and-drop floorplan)
+    if (action === 'place_tables') {
+      const { placements } = body;
+      if (!Array.isArray(placements)) {
+        return NextResponse.json({ error: 'placements array is required' }, { status: 400 });
+      }
+      await WeddingDB.updateTablePlacements(placements);
+      const tables = await WeddingDB.getTablesWithGuests();
+      const math = await WeddingDB.getBanquetTableMath();
+      return NextResponse.json({ success: true, tables, math });
+    }
+
     // Action: Unseat all guests (clear all tables to start fresh)
     if (action === 'unseat_all') {
       await WeddingDB.unseatAllGuests();

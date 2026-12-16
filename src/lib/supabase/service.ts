@@ -827,6 +827,41 @@ export class SupabaseService {
     return true;
   }
 
+  public static async updateTablePlacements(
+    placements: Array<{ table_id: string; spot_number: number | null }>
+  ): Promise<boolean> {
+    const supabase = this.getClient();
+    if (!placements || placements.length === 0) return true;
+
+    // Pass 1: assign temporary high table numbers to prevent unique constraint collisions on swap
+    for (let i = 0; i < placements.length; i++) {
+      const { error } = await supabase
+        .from('tables')
+        .update({ table_number: 9000 + i })
+        .eq('id', placements[i].table_id);
+      if (error) throw new Error(error.message);
+    }
+
+    // Pass 2: assign final floorplan spot numbers (1..14) or bank numbers (101+)
+    let unplacedCounter = 101;
+    for (const p of placements) {
+      const isPlaced = typeof p.spot_number === 'number' && p.spot_number >= 1 && p.spot_number <= 14;
+      const finalNumber = isPlaced ? p.spot_number! : unplacedCounter++;
+      const finalPos = isPlaced ? `spot-${p.spot_number}` : 'unplaced';
+
+      const { error } = await supabase
+        .from('tables')
+        .update({
+          table_number: finalNumber,
+          stage_position: finalPos
+        })
+        .eq('id', p.table_id);
+      if (error) throw new Error(error.message);
+    }
+
+    return true;
+  }
+
   public static async addTable(
     name: string,
     hierarchy_tag: TableHierarchy = 'general',
