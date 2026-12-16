@@ -48,6 +48,15 @@ export async function GET(req: NextRequest) {
     const tableMap = new Map<string, Table>();
     tables.forEach((t: Table) => tableMap.set(t.id, t));
 
+    const liveTables = tables.map((t: Table) => ({
+      id: t.id,
+      table_number: t.table_number,
+      name: t.name,
+      stage_position: t.stage_position,
+      hierarchy_tag: t.hierarchy_tag,
+      capacity: t.capacity
+    }));
+
     // Fetch all parties with guests for overall check-in metrics
     const allPartiesWithGuests = await WeddingDB.getPartiesWithGuests();
 
@@ -104,23 +113,33 @@ export async function GET(req: NextRequest) {
       recentCheckIns: recentCheckIns.slice(0, 8)
     };
 
-    // If no query provided, return just the stats and all attending parties summary
+    // If no query provided, return stats, live tables, and all parties summary
     if (!query) {
       return NextResponse.json({
         stats: floorStats,
+        tables: liveTables,
         parties: allPartiesWithGuests.map(p => {
           const attending = p.guests.filter((g: Guest) => g.rsvp_status === 'attending');
-          const firstWithTable = attending.find((g: Guest) => g.table_id);
-          const t = firstWithTable?.table_id ? tableMap.get(firstWithTable.table_id) : null;
+          const assignedIds = Array.from(
+            new Set(
+              attending
+                .map((g: Guest) => g.table_id)
+                .filter((id): id is string => Boolean(id && tableMap.has(id)))
+            )
+          );
+          const assignedTablesList = assignedIds.map(id => tableMap.get(id)!);
+          const firstTable = assignedTablesList[0] || null;
           const info = extractCheckInInfo(p);
 
           return {
             id: p.id,
             primary_guest_name: p.primary_guest_name,
             invitation_code: p.invitation_code,
+            contact_phone: p.contact_phone || '',
             attending_count: attending.length,
-            attending_names: attending.map(g => `${g.first_name || ''} ${g.last_name || ''}`.trim()),
-            table: t ? { table_number: t.table_number, name: t.name } : null,
+            attending_names: attending.map(g => `${g.first_name || ''} ${g.last_name || ''}`.trim()).filter(Boolean),
+            table: firstTable ? { id: firstTable.id, table_number: firstTable.table_number, name: firstTable.name } : null,
+            assigned_table_ids: assignedIds,
             is_checked_in: info.isCheckedIn,
             checked_in_at: info.checkedInAt
           };
@@ -131,16 +150,23 @@ export async function GET(req: NextRequest) {
     // Lookup party by code, phone, or name
     let matchedParty = await WeddingDB.getPartyByCodeOrPhone(query);
 
-    // If not found by code or phone, search through all parties by primary name or guest names
+    // If not found by code or phone, search through all parties by primary name, phone, or individual guest names
     if (!matchedParty) {
       const qLower = query.toLowerCase();
+      const qDigits = qLower.replace(/\D/g, '');
       const found = allPartiesWithGuests.find(p => {
         if (p.primary_guest_name?.toLowerCase().includes(qLower)) return true;
         if (p.invitation_code?.toLowerCase().includes(qLower)) return true;
+        if (qDigits.length >= 4 && p.contact_phone && p.contact_phone.replace(/\D/g, '').includes(qDigits)) return true;
         return p.guests.some((g: Guest) =>
+          g.rsvp_status === 'attending' &&
           `${g.first_name || ''} ${g.last_name || ''}`.toLowerCase().includes(qLower)
         );
-      });
+      }) || allPartiesWithGuests.find(p =>
+        p.guests.some((g: Guest) =>
+          `${g.first_name || ''} ${g.last_name || ''}`.toLowerCase().includes(qLower)
+        )
+      );
 
       if (found) {
         matchedParty = { party: found, guests: found.guests };
@@ -150,7 +176,8 @@ export async function GET(req: NextRequest) {
     if (!matchedParty) {
       return NextResponse.json({
         error: 'No wedding invitation found matching code or name',
-        stats: floorStats
+        stats: floorStats,
+        tables: liveTables
       }, { status: 404 });
     }
 
@@ -158,14 +185,26 @@ export async function GET(req: NextRequest) {
     const attendingGuests = guests.filter((g: Guest) => g.rsvp_status === 'attending');
     const checkInInfo = extractCheckInInfo(party);
 
-    // Resolve assigned table from attending guests
-    let assignedTable: Table | null = null;
-    for (const g of attendingGuests) {
-      if (g.table_id && tableMap.has(g.table_id)) {
-        assignedTable = tableMap.get(g.table_id)!;
-        break;
-      }
-    }
+    // Resolve all unique assigned table IDs from attending guests only
+    const assignedTableIds = Array.from(
+      new Set(
+        attendingGuests
+          .map((g: Guest) => g.table_id)
+          .filter((id): id is string => Boolean(id && tableMap.has(id)))
+      )
+    );
+    const assignedTables = assignedTableIds.map(id => {
+      const t = tableMap.get(id)!;
+      return {
+        id: t.id,
+        table_number: t.table_number,
+        name: t.name,
+        capacity: t.capacity,
+        hierarchy_tag: t.hierarchy_tag,
+        stage_position: t.stage_position
+      };
+    });
+    const assignedTable = assignedTables[0] || null;
 
     // Aggregate dietary restrictions and special notes
     const dietaryAlerts: Array<{ guestName: string; restrictions: string[]; notes?: string }> = [];
@@ -194,22 +233,23 @@ export async function GET(req: NextRequest) {
         checked_in_by: checkInInfo.checkedInBy
       },
       attending_headcount: attendingGuests.length,
-      attending_guests: attendingGuests.map((g: Guest) => ({
-        id: g.id,
-        name: `${g.first_name || ''} ${g.last_name || ''}`.trim(),
-        is_primary: g.is_primary_contact,
-        dietary_restrictions: g.dietary_restrictions || [],
-        dietary_notes: g.dietary_notes,
-        table_seat_number: g.table_seat_number
-      })),
-      table: assignedTable ? {
-        id: assignedTable.id,
-        table_number: assignedTable.table_number,
-        name: assignedTable.name,
-        capacity: assignedTable.capacity,
-        hierarchy_tag: assignedTable.hierarchy_tag,
-        stage_position: assignedTable.stage_position
-      } : null,
+      attending_guests: attendingGuests.map((g: Guest) => {
+        const gt = g.table_id ? tableMap.get(g.table_id) : null;
+        return {
+          id: g.id,
+          name: `${g.first_name || ''} ${g.last_name || ''}`.trim(),
+          is_primary: g.is_primary_contact,
+          dietary_restrictions: g.dietary_restrictions || [],
+          dietary_notes: g.dietary_notes,
+          table_id: g.table_id || null,
+          table_number: gt ? gt.table_number : null,
+          table_seat_number: g.table_seat_number
+        };
+      }),
+      table: assignedTable,
+      assignedTableIds,
+      assignedTables,
+      tables: liveTables,
       dietary_alerts: dietaryAlerts,
       stats: floorStats
     });

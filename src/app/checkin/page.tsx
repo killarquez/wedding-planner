@@ -5,6 +5,10 @@ import Link from 'next/link';
 import { Language, translations } from '@/lib/i18n';
 import { LanguageToggle } from '@/components/public/LanguageToggle';
 import {
+  CheckinFloorplanHighlight,
+  FloorplanTableItem
+} from '@/components/checkin/CheckinFloorplanHighlight';
+import {
   Camera,
   Search,
   CheckCircle2,
@@ -105,6 +109,7 @@ function CheckinScannerContent() {
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<FloorStats | null>(null);
   const [allParties, setAllParties] = useState<any[]>([]);
+  const [liveTables, setLiveTables] = useState<FloorplanTableItem[]>([]);
 
   // Active Validation Card (when scanned or selected)
   const [activeResult, setActiveResult] = useState<any | null>(null);
@@ -129,6 +134,7 @@ function CheckinScannerContent() {
       const data = await res.json();
       if (data.stats) setStats(data.stats);
       if (data.parties) setAllParties(data.parties);
+      if (data.tables) setLiveTables(data.tables);
     } catch (e) {
       console.error('Failed to load floor stats:', e);
     } finally {
@@ -251,6 +257,7 @@ function CheckinScannerContent() {
 
       setActiveResult(data);
       if (data.stats) setStats(data.stats);
+      if (data.tables) setLiveTables(data.tables);
     } catch (e) {
       console.error('Check-in lookup failed:', e);
       playWarningChime();
@@ -334,13 +341,20 @@ function CheckinScannerContent() {
     isProcessingRef.current = false;
   };
 
-  // Filtered manual party list
+  // Filtered manual party list (matches party name, individual attending guest first/last names, phone, and invite code)
   const filteredParties = allParties.filter((p: any) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return true;
+    const q = trimmed.toLowerCase();
+    const qDigits = q.replace(/\D/g, '');
+    const phoneMatch =
+      qDigits.length >= 3 &&
+      p.contact_phone &&
+      String(p.contact_phone).replace(/\D/g, '').includes(qDigits);
     return (
       p.primary_guest_name?.toLowerCase().includes(q) ||
       p.invitation_code?.toLowerCase().includes(q) ||
+      phoneMatch ||
       (p.attending_names && p.attending_names.some((n: string) => n.toLowerCase().includes(q)))
     );
   });
@@ -590,53 +604,73 @@ function CheckinScannerContent() {
 
             {/* Roster List */}
             <div className="space-y-2 max-h-[58vh] overflow-y-auto pr-1">
-              {filteredParties.map((p: any) => (
-                <div
-                  key={p.id}
-                  onClick={() => handleScannedCode(p.invitation_code)}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                    p.is_checked_in
-                      ? 'bg-emerald-950/30 border-emerald-500/40 hover:border-emerald-400'
-                      : 'bg-stone-900/80 border-stone-800 hover:border-gold-500/50'
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 mb-0.5">
-                      <h4 className="font-serif font-bold text-sm text-gold-100 truncate">
-                        {p.primary_guest_name}
-                      </h4>
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-stone-800 text-gold-400 border border-stone-700">
-                        {p.invitation_code}
-                      </span>
+              {filteredParties.map((p: any) => {
+                const q = searchQuery.trim().toLowerCase();
+                const matchedGuestNames: string[] =
+                  q && p.attending_names
+                    ? p.attending_names.filter(
+                        (n: string) =>
+                          n.toLowerCase().includes(q) &&
+                          !p.primary_guest_name?.toLowerCase().includes(q)
+                      )
+                    : [];
+
+                return (
+                  <div
+                    key={p.id}
+                    onClick={() => handleScannedCode(p.invitation_code)}
+                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+                      p.is_checked_in
+                        ? 'bg-emerald-950/30 border-emerald-500/40 hover:border-emerald-400'
+                        : 'bg-stone-900/80 border-stone-800 hover:border-gold-500/50'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 mb-0.5">
+                        <h4 className="font-serif font-bold text-sm text-gold-100 truncate">
+                          {p.primary_guest_name}
+                        </h4>
+                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-stone-800 text-gold-400 border border-stone-700 flex-shrink-0">
+                          {p.invitation_code}
+                        </span>
+                      </div>
+
+                      {matchedGuestNames.length > 0 && (
+                        <div className="text-[11px] text-gold-300 font-semibold mb-0.5 truncate">
+                          {lang === 'en' ? 'Guest:' : 'Khách:'} {matchedGuestNames.join(', ')}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-2 text-xs text-stone-400">
+                        <span>✓ {p.attending_count} {lang === 'en' ? 'Guests' : 'Khách'}</span>
+                        {p.table ? (
+                          <span className="text-gold-300 font-semibold truncate">
+                            • Bàn {p.table.table_number}: {p.table.name}
+                          </span>
+                        ) : (
+                          <span className="text-stone-500 italic">
+                            • {lang === 'en' ? 'Unassigned' : 'Chưa xếp bàn'}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2 text-xs text-stone-400">
-                      <span>✓ {p.attending_count} Guests</span>
-                      {p.table ? (
-                        <span className="text-gold-300 font-semibold truncate">
-                          • Table {p.table.table_number}: {p.table.name}
+                    <div className="flex items-center gap-2 ml-3">
+                      {p.is_checked_in ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-500/50">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>In</span>
                         </span>
                       ) : (
-                        <span className="text-stone-500 italic">• Unassigned</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gold-300 bg-stone-800 px-2.5 py-1 rounded-full border border-gold-500/30 hover:bg-gold-500/20">
+                          <span>Check In</span>
+                          <ChevronRight className="w-3 h-3" />
+                        </span>
                       )}
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 ml-3">
-                    {p.is_checked_in ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded-full border border-emerald-500/50">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>In</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-gold-300 bg-stone-800 px-2.5 py-1 rounded-full border border-gold-500/30 hover:bg-gold-500/20">
-                        <span>Check In</span>
-                        <ChevronRight className="w-3 h-3" />
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
 
               {filteredParties.length === 0 && (
                 <div className="text-center py-8 text-stone-500 text-xs">
@@ -677,53 +711,115 @@ function CheckinScannerContent() {
               )}
             </div>
 
-            {/* Guest / Party Name */}
-            <div className="mb-4">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-gold-400 font-mono">
-                CODE: {activeResult.party?.invitation_code}
-              </span>
-              <h2 className="text-2xl font-serif font-bold text-gold-100">
+            {/* Guest / Party Name + Assigned Table Summary */}
+            <div className="mb-3">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-gold-400 font-mono">
+                  CODE: {activeResult.party?.invitation_code}
+                </span>
+                <span className="text-[11px] font-bold text-emerald-400">
+                  • ✓ {activeResult.attending_headcount} {lang === 'en' ? (activeResult.attending_headcount === 1 ? 'Guest' : 'Guests') : 'Khách'}
+                </span>
+              </div>
+              <h2 className="text-xl sm:text-2xl font-serif font-bold text-gold-100 leading-tight mt-0.5 pr-8">
                 {activeResult.party?.primary_guest_name}
               </h2>
             </div>
 
             {/* BIG BOLD ASSIGNED TABLE BADGE */}
-            <div className="bg-gradient-to-br from-[#271d0e] to-[#1a1409] p-4 rounded-2xl border-2 border-gold-500/70 shadow-md mb-4 text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-gold-400 block mb-1">
+            <div className="bg-gradient-to-br from-[#271d0e] to-[#1a1409] p-3.5 rounded-2xl border-2 border-gold-500/70 shadow-md mb-3 text-center">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-gold-400 block mb-0.5">
                 {t.checkin_table_label}
               </span>
-              {activeResult.table ? (
+              {activeResult.assignedTables && activeResult.assignedTables.length > 0 ? (
+                <div className="space-y-1">
+                  {activeResult.assignedTables.map((tb: any) => (
+                    <div key={tb.id}>
+                      <h3 className="text-2xl sm:text-3xl font-serif font-black text-gold-200 tracking-wide leading-tight">
+                        BÀN {tb.table_number}
+                      </h3>
+                      <p className="text-xs font-semibold text-gold-300">
+                        {tb.name}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : activeResult.table ? (
                 <div>
-                  <h3 className="text-3xl sm:text-4xl font-serif font-black text-gold-200 tracking-wide">
-                    TABLE {activeResult.table.table_number}
+                  <h3 className="text-2xl sm:text-3xl font-serif font-black text-gold-200 tracking-wide leading-tight">
+                    BÀN {activeResult.table.table_number}
                   </h3>
-                  <p className="text-xs font-semibold text-gold-300 mt-1">
+                  <p className="text-xs font-semibold text-gold-300 mt-0.5">
                     {activeResult.table.name}
                   </p>
-                  <span className="inline-block mt-1 text-[10px] text-amber-400 font-mono">
-                    Position: {activeResult.table.stage_position}
-                  </span>
                 </div>
               ) : (
-                <div className="py-2">
-                  <h3 className="text-xl font-serif font-bold text-amber-300">
-                    {t.checkin_no_table}
+                <div className="py-1.5">
+                  <h3 className="text-base sm:text-lg font-serif font-bold text-amber-300">
+                    {lang === 'en'
+                      ? 'No table assigned yet — please seat at an open buffer seat'
+                      : 'Chưa xếp bàn — vui lòng hướng dẫn khách ngồi bàn dự phòng'}
                   </h3>
-                  <p className="text-[11px] text-stone-400 mt-0.5">
-                    Please escort to Greeter Buffer Table
-                  </p>
                 </div>
               )}
             </div>
 
-            {/* Headcount & Guest Roster */}
-            <div className="bg-stone-950/80 p-3.5 rounded-2xl border border-stone-800 mb-4">
+            {/* PROMINENT ACTION BUTTONS (Reachable immediately without scrolling past the map) */}
+            <div className="space-y-2 mb-3.5">
+              {!activeResult.party?.is_checked_in ? (
+                <button
+                  onClick={handleConfirmCheckin}
+                  disabled={checkingIn}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-700 to-teal-800 hover:from-emerald-700 hover:to-teal-900 text-white font-bold text-base shadow-xl border border-emerald-400/40 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-5 h-5 text-emerald-200" />
+                  <span>{checkingIn ? (lang === 'en' ? 'Recording Check-In...' : 'Đang Check-In...') : `${t.checkin_confirm_btn} (${activeResult.attending_headcount})`}</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleUndoCheckin}
+                    disabled={checkingIn}
+                    className="flex-1 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-bold text-xs border border-stone-700 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>{t.checkin_undo_btn}</span>
+                  </button>
+
+                  <button
+                    onClick={handleDismissResult}
+                    className="flex-2 py-2.5 rounded-xl bg-gold-600 hover:bg-gold-700 text-stone-950 font-bold text-xs shadow-md transition-all cursor-pointer"
+                  >
+                    {lang === 'en' ? 'Scan Next Guest →' : 'Quét Khách Tiếp Theo →'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* GRAND HARBOR 14-TABLE VENUE FLOORPLAN HIGHLIGHT */}
+            <div className="mb-3.5">
+              <CheckinFloorplanHighlight
+                tables={activeResult.tables || liveTables}
+                highlightedTableIds={
+                  activeResult.assignedTableIds && activeResult.assignedTableIds.length > 0
+                    ? activeResult.assignedTableIds
+                    : activeResult.table?.id
+                    ? [activeResult.table.id]
+                    : []
+                }
+                lang={lang}
+                partyName={activeResult.party?.primary_guest_name}
+              />
+            </div>
+
+            {/* Headcount & Attending Guest Roster (declined guests excluded) */}
+            <div className="bg-stone-950/80 p-3 rounded-2xl border border-stone-800 mb-3">
               <div className="flex items-center justify-between text-xs mb-2">
                 <span className="text-stone-400 font-medium">
-                  Confirmed Headcount:
+                  {lang === 'en' ? 'Attending Guests:' : 'Khách Tham Dự:'}
                 </span>
-                <span className="font-bold text-emerald-400 text-sm">
-                  ✓ {activeResult.attending_headcount} Guest{activeResult.attending_headcount > 1 ? 's' : ''}
+                <span className="font-bold text-emerald-400 text-xs">
+                  ✓ {activeResult.attending_headcount} {lang === 'en' ? (activeResult.attending_headcount === 1 ? 'Guest' : 'Guests') : 'Khách'}
                 </span>
               </div>
 
@@ -731,9 +827,14 @@ function CheckinScannerContent() {
                 {activeResult.attending_guests?.map((g: any) => (
                   <span
                     key={g.id}
-                    className="text-xs px-2.5 py-1 rounded-lg bg-stone-900 text-stone-200 border border-stone-700 font-medium"
+                    className="text-xs px-2.5 py-1 rounded-lg bg-stone-900 text-stone-200 border border-stone-700 font-medium inline-flex items-center gap-1.5"
                   >
-                    {g.name}
+                    <span>{g.name}</span>
+                    {g.table_number && (
+                      <span className="text-[10px] font-bold text-gold-300 bg-crimson-950/80 px-1.5 py-0.2 rounded border border-gold-500/30">
+                        Bàn {g.table_number}
+                      </span>
+                    )}
                   </span>
                 ))}
               </div>
@@ -741,8 +842,8 @@ function CheckinScannerContent() {
 
             {/* Dietary Alert Box (Critical for Banquet Kitchen) */}
             {activeResult.dietary_alerts && activeResult.dietary_alerts.length > 0 && (
-              <div className="bg-rose-950/60 border border-rose-500/60 p-3.5 rounded-2xl mb-4 text-xs">
-                <div className="flex items-center gap-1.5 text-rose-300 font-bold mb-1.5">
+              <div className="bg-rose-950/60 border border-rose-500/60 p-3 rounded-2xl mb-3 text-xs">
+                <div className="flex items-center gap-1.5 text-rose-300 font-bold mb-1">
                   <Utensils className="w-4 h-4 text-rose-400" />
                   <span>{t.checkin_dietary_alert}</span>
                 </div>
@@ -757,46 +858,15 @@ function CheckinScannerContent() {
               </div>
             )}
 
-            {/* Action Buttons */}
-            <div className="space-y-2.5">
-              {!activeResult.party?.is_checked_in ? (
-                <button
-                  onClick={handleConfirmCheckin}
-                  disabled={checkingIn}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-600 via-emerald-700 to-teal-800 hover:from-emerald-700 hover:to-teal-900 text-white font-bold text-base shadow-xl border border-emerald-400/40 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <CheckCircle2 className="w-5 h-5 text-emerald-200" />
-                  <span>{checkingIn ? 'Recording Check-In...' : `${t.checkin_confirm_btn} (${activeResult.attending_headcount})`}</span>
-                </button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={handleUndoCheckin}
-                    disabled={checkingIn}
-                    className="flex-1 py-3 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-bold text-xs border border-stone-700 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                    <span>{t.checkin_undo_btn}</span>
-                  </button>
-
-                  <button
-                    onClick={handleDismissResult}
-                    className="flex-2 py-3 rounded-xl bg-gold-600 hover:bg-gold-700 text-stone-950 font-bold text-xs shadow-md transition-all cursor-pointer"
-                  >
-                    Scan Next Guest →
-                  </button>
-                </div>
-              )}
-
-              {!activeResult.party?.is_checked_in && (
-                <button
-                  onClick={handleDismissResult}
-                  className="w-full py-2.5 rounded-xl bg-stone-800/80 hover:bg-stone-800 text-stone-400 font-medium text-xs transition-all cursor-pointer"
-                >
-                  Scan Next Guest
-                </button>
-              )}
-            </div>
+            {/* Secondary Dismiss Button */}
+            {!activeResult.party?.is_checked_in && (
+              <button
+                onClick={handleDismissResult}
+                className="w-full py-2.5 rounded-xl bg-stone-800/80 hover:bg-stone-800 text-stone-400 font-medium text-xs transition-all cursor-pointer"
+              >
+                {lang === 'en' ? 'Scan Next Guest' : 'Quét Khách Tiếp Theo'}
+              </button>
+            )}
           </div>
         )}
       </div>
